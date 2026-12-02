@@ -21,6 +21,9 @@ def fixture():
         ("demo-drawing", "合成图纸核验点", "demo-area"),
         ("demo-safety", "合成结构核验点", "demo-area"),
         ("demo-survey", "合成地点核验点", "demo-area"),
+        ("annex-stall", "合成邻片接访点", "neighbor-area"),
+        ("annex-registry", "合成邻片户籍点", "neighbor-area"),
+        ("annex-safety", "合成邻片结构点", "neighbor-area"),
     ]
     members = [
         ("desk-clerk", "demo-stall", "stall"),
@@ -30,6 +33,10 @@ def fixture():
         ("drawing-reviewer", "demo-drawing", "design_reader"),
         ("safety-reviewer", "demo-safety", "safety_reader"),
         ("site-reviewer", "demo-survey", "surveyor"),
+        ("annex-coordinator", "annex-stall", "coordinator"),
+        ("annex-auditor", "annex-stall", "auditor"),
+        ("annex-house", "annex-registry", "registrar"),
+        ("annex-safety", "annex-safety", "safety_reader"),
         ("resident-alpha", None, "resident"),
     ]
     return {
@@ -108,6 +115,66 @@ def run_workflow(desk, clients, now):
             "visible_audit_entries": len(audits["items"])}
 
 
+def run_referral(desk, clients, now):
+    """演示两个合成片区之间的转介、受限查阅和历史结论引用。"""
+    clerk, owner = clients["desk-clerk"], clients["resident-alpha"]
+    east_coord, west_coord = clients["desk-coordinator"], clients["annex-coordinator"]
+    slip = clerk.call("record-consultation", "referral-print", {"code": "consult-referral", "topic": "rebuild"})
+    owner.call("claim-consultation", "referral-claim",
+               {"consultation": "consult-referral", "claim_card": slip["claim_card"]})
+    groups = [("household", "house-reviewer"), ("site", "site-reviewer"), ("safety", "safety-reviewer")]
+    for index, (kind, reviewer) in enumerate(groups, 1):
+        document = material_hash(f"转介前材料 {kind}")
+        owner.call("attach-material", f"referral-deposit-{kind}", {
+            "case": "consult-referral", "version": owner.call(
+                "view-case", f"referral-read-{index}", {"case": "consult-referral"})["version"],
+            "category": kind, "digest": document,
+        })
+        permission = f"referral-permit-{kind}"
+        owner.call("grant-review", f"referral-grant-{kind}", {
+            "case": "consult-referral",
+            "version": owner.call("view-case", f"referral-version-{index}",
+                                  {"case": "consult-referral"})["version"],
+            "category": kind, "reviewer": reviewer, "permission": permission, "expires": now + 960,
+        })
+        clients[reviewer].call("open-review", f"referral-open-{kind}", {"permission": permission})
+        clients[reviewer].call("enter-finding", f"referral-finding-{kind}", {
+            "permission": permission, "digest": document, "result": "verified", "reason": "source_confirmed",
+        })
+    referral = owner.call("request-referral", "referral-open-request", {
+        "case": "consult-referral", "target_office": "annex-stall",
+        "referral": "referral-east-west", "expires": now + 3600,
+    })
+    preview = west_coord.call("view-referral", "referral-preview", {"referral": "referral-east-west"})
+    ensure("digest" not in str(preview), "目标站接收前看到了受控摘要")
+    ensure(preview["topic"] == "rebuild" and preview["pending_items"] == [], "目标站接收前投影不符")
+    intent = {"referral": "referral-east-west", "case": "consult-referral",
+              "target_office": "annex-stall", "cycle": referral["cycle"]}
+    east_coord.call("confirm-referral-out", "referral-out", intent)
+    accepted = west_coord.call("confirm-referral-in", "referral-in", intent)
+    ensure(accepted["office"] == "annex-stall" and accepted["state"] == "completed", "转介未生效")
+    ensure(owner.call("view-case", "referral-moved", {"case": "consult-referral"})["office"]
+           == "annex-stall", "案件未归目标片区")
+    findings = owner.call("list-findings", "referral-findings", {"case": "consult-referral"})["items"]
+    for item in findings:
+        owner.call("cite-finding", f"cite-{item['category']}", {
+            "case": "consult-referral", "finding": item["seq"], "referral": "referral-east-west",
+        })
+        west_coord.call("recognize-finding", f"recognize-{item['category']}", {
+            "case": "consult-referral", "finding": item["seq"],
+        })
+    certificate = west_coord.call("issue-certificate", "referral-cert", {
+        "case": "consult-referral",
+        "version": owner.call("view-case", "referral-cert-version", {"case": "consult-referral"})["version"],
+        "certificate": "referral-document",
+    })
+    checked = desk.verify(certificate)
+    ensure(checked["valid"] and checked["status"] == "current", "转介后签章无法核对")
+    ensure(all(item["basis"] == "adopted" for item in certificate["payload"]["checks"]), "历史结论引用标记缺失")
+    return {"referral": accepted, "certificate": checked,
+            "checks": len(certificate["payload"]["checks"])}
+
+
 def run():
     with TemporaryDirectory(prefix="marketdesk-demo-") as path:
         database = Store(Path(path) / "demo.sqlite3")
@@ -128,7 +195,11 @@ def run():
                     client = Client(server.server_port, response["session"])
                     client.post("/v1/recheck", {"password": person["password"]})
                     clients[person["code"]] = client
-                return run_workflow(service, clients, fixed)
+                workflow = run_workflow(service, clients, fixed)
+                referral = run_referral(service, clients, fixed)
+                final = service.inspect()
+                ensure(final["ok"], "转介后离线对账失败")
+                return workflow | {"referral": referral}
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

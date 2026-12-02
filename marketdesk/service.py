@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import json
 import time
 
-from . import audit, certificates, consultations, export, identity, integrity, materials, registry_report, review, timeline, views, workload
+from . import audit, certificates, consultations, export, identity, integrity, materials, referrals, registry_report, review, timeline, views, workload
 from .contracts import canonical, fields, fingerprint, identifier, integer, refuse, stale, unauthenticated
 
 
@@ -50,6 +50,14 @@ ACTIONS = {
     "export-audit": Action(export.make, True, True, True),
     "coordinator-queue": Action(workload.queue, False),
     "reviews-due": Action(workload.due_soon, False),
+    "request-referral": Action(referrals.request, True, True),
+    "confirm-referral-out": Action(referrals.confirm_out, True, True),
+    "confirm-referral-in": Action(referrals.confirm_in, True, True),
+    "withdraw-referral": Action(referrals.withdraw, True, True),
+    "view-referral": Action(referrals.view, False),
+    "list-referrals": Action(referrals.index, False),
+    "cite-finding": Action(referrals.cite_finding, True, True),
+    "recognize-finding": Action(referrals.recognize_finding, True, True),
 }
 
 
@@ -143,9 +151,13 @@ class Desk:
     def clean(self):
         with self.store.transaction(write=True) as db:
             now = self.at()
-            return identity.clean(db, now) | {"expired_permissions": materials.withdraw_matching(
-                db, now, "expires<=?", (now,), "expired",
-            )}
+            expired_referrals = referrals.expire_overdue(db, now)
+            return identity.clean(db, now) | {
+                "expired_permissions": materials.withdraw_matching(
+                    db, now, "expires<=?", (now,), "expired",
+                ),
+                "expired_referrals": expired_referrals,
+            }
 
     def inspect(self):
         with self.store.transaction() as db:

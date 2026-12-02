@@ -1,11 +1,12 @@
 """提供不含材料摘要的办件等待与核验到期清单。"""
 
-from . import materials, review
+from . import identity, materials, referrals, review
 from .contracts import ROLE_CATEGORY, choose, fields, forbidden, identifier, integer
 
 TWENTY_FOUR_HOURS = 86_400
 TURNAROUND = 3 * TWENTY_FOUR_HOURS
-LABELS = {"awaiting_material", "awaiting_consent", "awaiting_check", "needs_correction", "ready_to_certify"}
+LABELS = {"awaiting_material", "awaiting_consent", "awaiting_check", "needs_correction",
+          "ready_to_certify", "awaiting_recognition"}
 
 
 def todo(db, row, now):
@@ -19,12 +20,25 @@ def todo(db, row, now):
             (row["code"], now),
         )
     }
+    adoptions = {
+        item["category"]: item for item in referrals.adoptions_for(db, row["code"])
+    }
     distribution = []
     for topic in materials.expected_categories(row):
         present = by_category[topic]
         consent = opens.get(topic)
         if present["status"] == "verified":
-            label = "verified"
+            record = materials.latest_finding(db, row["code"], topic, present["revision"])
+            adoption = adoptions.get(topic)
+            local = (record is not None
+                     and identity.office(db, record["office"], live=False)["area"]
+                     == identity.office(db, row["office"], live=False)["area"])
+            if local:
+                label = "verified"
+            elif adoption is not None and adoption["recognized"] is not None:
+                label = "verified"
+            else:
+                label = "awaiting_recognition"
         elif present["status"] == "needs_correction":
             label = "needs_correction"
         elif present["status"] == "missing":

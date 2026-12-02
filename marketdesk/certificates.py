@@ -4,7 +4,7 @@ from hashlib import sha256
 import hmac
 import json
 
-from . import audit, identity, materials
+from . import audit, identity, materials, referrals
 from .contracts import canonical, digest, fields, forbidden, identifier, integer, missing, stale
 
 DOMAIN = b"marketdesk/certificate/v1\0"
@@ -16,11 +16,26 @@ def signature(key, payload):
 
 def current_checks(db, row):
     findings = []
+    local_area = identity.office(db, row["office"])["area"]
     for entry in materials.progress(db, row):
         if entry["status"] != "verified":
-            stale("material_unverified", "当前必需材料尚未通过核验")
+            stale("material_unverified", "当前必需材料尚未通过核验或历史结论未经双方确认")
         record = materials.latest_finding(db, row["code"], entry["category"], entry["revision"])
-        findings.append({"category": entry["category"], "revision": entry["revision"], "finding": record["seq"]})
+        if record is None:
+            stale("material_unverified", "当前必需材料尚未通过核验或历史结论未经双方确认")
+        same_area = identity.office(db, record["office"], live=False)["area"] == local_area
+        if same_area:
+            findings.append({"category": entry["category"], "revision": entry["revision"],
+                             "finding": record["seq"], "basis": "local"})
+            continue
+        # 跨片区转介后，历史结论须经居民引用且目标协调员确认接受才可支撑签章。
+        adoption = referrals.adoption_row(db, row["code"], record["seq"])
+        if adoption is not None and adoption["recognized"] is not None \
+                and adoption["category"] == entry["category"]:
+            findings.append({"category": entry["category"], "revision": entry["revision"],
+                             "finding": record["seq"], "basis": "adopted"})
+            continue
+        stale("material_unverified", "当前必需材料尚未通过核验或历史结论未经双方确认")
     return findings
 
 

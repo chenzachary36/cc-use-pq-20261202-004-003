@@ -10,7 +10,13 @@ MATERIAL_EVENTS = {
     "material_attached", "permission_granted", "permission_ended",
     "material_disclosed", "finding_entered", "review_returned",
 }
-EVENTS = MATERIAL_EVENTS | {"consultation_claimed", "case_closed", "case_reopened", "certificate_issued"}
+REFERRAL_EVENTS = {
+    "referral_requested", "referral_out_confirmed", "referral_completed",
+    "referral_withdrawn", "referral_expired", "finding_cited", "finding_recognized",
+}
+EVENTS = MATERIAL_EVENTS | REFERRAL_EVENTS | {
+    "consultation_claimed", "case_closed", "case_reopened", "certificate_issued",
+}
 
 
 def query_policy(db, who, row):
@@ -31,7 +37,8 @@ def query_policy(db, who, row):
 def visible_details(who, details):
     if who.role == "coordinator":
         return {field: details[field] for field in
-                ("category", "revision", "cycle", "previous_cycle", "covered", "result", "expires")
+                ("category", "revision", "cycle", "previous_cycle", "covered", "result", "expires",
+                 "target", "from", "to", "referral")
                 if field in details}
     return details
 

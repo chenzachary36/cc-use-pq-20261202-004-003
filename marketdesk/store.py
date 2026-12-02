@@ -137,6 +137,39 @@ CREATE TABLE certificates(
     signature TEXT NOT NULL,
     UNIQUE(case_id,cycle)
 );
+CREATE TABLE referrals(
+    code TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES cases(code),
+    owner TEXT NOT NULL REFERENCES people(code),
+    source_office TEXT NOT NULL REFERENCES offices(code),
+    target_office TEXT NOT NULL REFERENCES offices(code),
+    cycle INTEGER NOT NULL,
+    case_version INTEGER NOT NULL,
+    requested INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN
+        ('requested','out_confirmed','completed','withdrawn','expired')),
+    out_confirmed INTEGER,
+    completed INTEGER,
+    ended INTEGER,
+    close_reason TEXT
+);
+CREATE UNIQUE INDEX referral_active ON referrals(case_id)
+    WHERE state IN ('requested','out_confirmed');
+CREATE INDEX referral_source ON referrals(source_office,state,code);
+CREATE INDEX referral_target ON referrals(target_office,state,code);
+CREATE INDEX referral_owner ON referrals(owner,code);
+CREATE TABLE finding_adoptions(
+    case_id TEXT NOT NULL REFERENCES cases(code),
+    finding_seq INTEGER NOT NULL UNIQUE REFERENCES findings(seq),
+    category TEXT NOT NULL,
+    referral TEXT NOT NULL REFERENCES referrals(code),
+    source_office TEXT NOT NULL REFERENCES offices(code),
+    resident_consented INTEGER NOT NULL,
+    recognized INTEGER,
+    PRIMARY KEY(case_id,finding_seq)
+);
+CREATE INDEX adoption_office ON finding_adoptions(case_id,recognized);
 CREATE TABLE audit(
     seq INTEGER PRIMARY KEY,
     occurred INTEGER NOT NULL,
